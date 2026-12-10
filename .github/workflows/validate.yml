@@ -1,9 +1,16 @@
 name: validate
 
 on:
+  push:
+    branches:
+      - feature/REQ-L1-013-wf01
+      - main
+
   pull_request:
     branches:
       - main
+
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,33 +18,35 @@ permissions:
 jobs:
 
   static:
-    name: Validate PR Requirement ID
+    name: Static Validation
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Requirement ID in PR title
+      - name: Validate PR Requirement ID
+        if: github.event_name == 'pull_request'
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           echo "$TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || {
-            echo "ERROR: PR title must contain a REQ ID"
+            echo "ERROR: PR title must contain REQ ID"
             exit 1
           }
 
-      - name: Check required project files
+      - name: Check required files
         run: |
           test -f databricks.yml
           test -f policy/rules.py
+          test -f resources/wf01_bookings.job.yml
 
-      - name: Check Python syntax
+      - name: Validate Python syntax
         run: |
           python -m py_compile policy/rules.py
 
   bundle:
-    name: Validate Databricks Bundle
+    name: Databricks Bundle Validation
     needs: static
     runs-on: ubuntu-latest
 
@@ -58,7 +67,7 @@ jobs:
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
 
-      - name: Check Databricks authentication
+      - name: Check Databricks Authentication
         run: |
           databricks current-user me
 
@@ -68,7 +77,7 @@ jobs:
             -t ${{ matrix.target }} \
             --output json > bundle-${{ matrix.target }}.json
 
-      - name: Upload Validation Artifact
+      - name: Upload Bundle Validation Artifact
         uses: actions/upload-artifact@v4
         with:
           name: bundle-${{ matrix.target }}
@@ -76,7 +85,7 @@ jobs:
           if-no-files-found: error
 
   policy:
-    name: Validate Policy Rules
+    name: Policy Validation
     needs: bundle
     runs-on: ubuntu-latest
 
