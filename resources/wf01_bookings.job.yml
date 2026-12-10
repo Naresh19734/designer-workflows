@@ -1,0 +1,18 @@
+resources:
+  jobs:
+    wf01_bookings:
+      name: ${var.env}-wf01-bookings
+      tags:
+        env: ${var.env}
+        owner: designer-pilot
+        cmdb_app_id: lab-0001
+        data_classification: internal
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: wf01_bookings
+      tasks:
+        - task_key: run_visual_data_prep
+          notebook_task:
+            notebook_path: ../src/wf01_bookings/wf01_bookings.designer.ipynb

@@ -1,0 +1,51 @@
+bundle:
+  name: designer-workflows
+  engine: direct
+
+include:
+  - resources/*.yml
+
+workspace:
+  host: https://dbc-cd64f3f3-af4e.cloud.databricks.com/browse?o=7474652150315488.cloud.databricks.com
+
+variables:
+  env:
+    description: Short environment name used in job names and tags
+  catalog:
+    description: Unity Catalog catalog for this environment
+
+targets:
+  personal:                                     # your own copy while you iterate
+    mode: development
+    default: true
+    variables: { env: dev, catalog: designer_dev }
+
+  dev:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/dev
+    variables: { env: dev, catalog: designer_dev }
+
+  test:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/test
+    # run_as:                                   # uncomment in Lab 5
+    #   service_principal_name: <sp-run application id>
+    variables: { env: test, catalog: designer_test }
+
+  preprod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/preprod
+    # run_as:
+    #   service_principal_name: <sp-run application id>
+    variables: { env: preprod, catalog: designer_preprod }
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/prod
+    # run_as:
+    #   service_principal_name: <sp-run application id>
+    variables: { env: prod, catalog: designer_prod }
