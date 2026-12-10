@@ -1,4 +1,4 @@
-"""Policy validation for Databricks Asset Bundles."""
+"""Policy validations for Databricks Asset Bundles."""
 
 import json
 import re
