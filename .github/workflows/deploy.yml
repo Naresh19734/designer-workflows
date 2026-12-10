@@ -1,6 +1,16 @@
 name: deploy
 
 on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Select Databricks target"
+        required: true
+        type: choice
+        options:
+          - dev
+        default: dev
+
   workflow_call:
     inputs:
       target:
@@ -10,9 +20,12 @@ on:
         type: string
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
-    name: deploy (${{ inputs.target }})
+    name: Deploy to ${{ inputs.target }}
     runs-on: ubuntu-latest
 
     environment: ${{ inputs.target }}
@@ -26,7 +39,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
 
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
@@ -37,23 +50,24 @@ jobs:
 
       - name: Validate Databricks Bundle
         run: |
-          databricks bundle validate -t ${{ inputs.target }}
+          databricks bundle validate -t "${{ inputs.target }}"
 
       - name: Deploy Databricks Bundle
         run: |
-          databricks bundle deploy -t ${{ inputs.target }}
+          databricks bundle deploy -t "${{ inputs.target }}"
 
-      - name: Smoke test - Run Databricks Job
+      - name: Smoke Test - Run Databricks Job
         run: |
-          databricks bundle run -t ${{ inputs.target }} wf01_bookings
+          databricks bundle run -t "${{ inputs.target }}" wf01_bookings
 
-      - name: Record what was deployed
+      - name: Record Deployment Summary
+        if: success()
         run: |
           databricks bundle summary \
-            -t ${{ inputs.target }} \
-            --output json > summary-${{ inputs.target }}.json
+            -t "${{ inputs.target }}" \
+            --output json > "summary-${{ inputs.target }}.json"
 
-      - name: Upload deployment evidence
+      - name: Upload Deployment Evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
