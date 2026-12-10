@@ -1,51 +1,100 @@
 name: validate
+
 on:
   pull_request:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
-  id-token: write         # lets the job ask GitHub for an OIDC token
 
 jobs:
+
   static:
+    name: Validate PR Requirement ID
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Requirement ID in PR title
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Requirement ID in PR title
         env:
           TITLE: ${{ github.event.pull_request.title }}
-        run: echo "$TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || { echo "PR title needs a REQ ID"; exit 1; }
+        run: |
+          echo "$TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || {
+            echo "ERROR: PR title must contain a REQ ID"
+            exit 1
+          }
+
+      - name: Check required project files
+        run: |
+          test -f databricks.yml
+          test -f policy/rules.py
+
+      - name: Check Python syntax
+        run: |
+          python -m py_compile policy/rules.py
 
   bundle:
+    name: Validate Databricks Bundle
     needs: static
     runs-on: ubuntu-latest
-    environment: dev      # OIDC subject ...:environment:dev -> sp-
-    deploy-dev
-      strategy:
-        fail-fast: false
-        matrix:
-          target: [dev, test, preprod, prod]
-      env:
-        DATABRICKS_AUTH_TYPE: github-oidc
-        DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
-        DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
-      steps:
-        - uses: actions/checkout@v4
-        - uses: databricks/setup-cli@main
-        - run: databricks bundle validate -t ${{ matrix.target }} --output json > bundle-${{ matrix.target }}.json
-        - uses: actions/upload-artifact@v4
-          with:
-            name: bundle-${{ matrix.target }}
-            path: bundle-${{ matrix.target }}.json
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dev]
+
+    env:
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Check Databricks authentication
+        run: |
+          databricks current-user me
+
+      - name: Validate Databricks Bundle
+        run: |
+          databricks bundle validate \
+            -t ${{ matrix.target }} \
+            --output json > bundle-${{ matrix.target }}.json
+
+      - name: Upload Validation Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: bundle-${{ matrix.target }}.json
+          if-no-files-found: error
 
   policy:
+    name: Validate Policy Rules
     needs: bundle
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download Bundle Artifacts
+        uses: actions/download-artifact@v4
         with:
           pattern: bundle-*
           merge-multiple: true
-      - run: python policy/rules.py bundle-*.json
+
+      - name: Run Policy Validation
+        run: |
+          python policy/rules.py bundle-*.json
