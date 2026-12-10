@@ -67,6 +67,20 @@ jobs:
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
 
+      - name: Check Databricks Credentials
+        run: |
+         if [ -z "$DATABRICKS_HOST" ]; then
+           echo "ERROR: DATABRICKS_HOST is missing"
+           exit 1
+         fi
+
+         if [ -z "$DATABRICKS_TOKEN" ]; then
+          echo "ERROR: DATABRICKS_TOKEN is missing"
+          exit 1
+         fi
+
+         echo "Credentials are available"
+
       - name: Check Databricks Authentication
         run: |
           databricks current-user me
