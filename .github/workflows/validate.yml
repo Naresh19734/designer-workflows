@@ -1,0 +1,51 @@
+name: validate
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write         # lets the job ask GitHub for an OIDC token
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Requirement ID in PR title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: echo "$TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || { echo "PR title needs a REQ ID"; exit 1; }
+
+  bundle:
+    needs: static
+    runs-on: ubuntu-latest
+    environment: dev      # OIDC subject ...:environment:dev -> sp-
+    deploy-dev
+      strategy:
+        fail-fast: false
+        matrix:
+          target: [dev, test, preprod, prod]
+      env:
+        DATABRICKS_AUTH_TYPE: github-oidc
+        DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+        DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      steps:
+        - uses: actions/checkout@v4
+        - uses: databricks/setup-cli@main
+        - run: databricks bundle validate -t ${{ matrix.target }} --output json > bundle-${{ matrix.target }}.json
+        - uses: actions/upload-artifact@v4
+          with:
+            name: bundle-${{ matrix.target }}
+            path: bundle-${{ matrix.target }}.json
+
+  policy:
+    needs: bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          merge-multiple: true
+      - run: python policy/rules.py bundle-*.json
