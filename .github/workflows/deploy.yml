@@ -1,32 +1,62 @@
 name: deploy
+
 on:
   workflow_call:
     inputs:
-      target: { type: string, required: true }
-      sha:    { type: string, required: true }
+      target:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
 
 jobs:
   deploy:
     name: deploy (${{ inputs.target }})
     runs-on: ubuntu-latest
-    environment: ${{ inputs.target }}    # brings the approval gate and the OIDC subject
+
+    environment: ${{ inputs.target }}
+
     env:
-      DATABRICKS_AUTH_TYPE: github-oidc
-      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
-      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}          # the exact commit, never a branch
-      - uses: databricks/setup-cli@main
-      - run: databricks bundle validate -t ${{ inputs.target }}
-      - run: databricks bundle deploy -t ${{ inputs.target }}
-      - name: Smoke test (run the job; fails the step if the run fails)
-        run: databricks bundle run -t ${{ inputs.target }} wf01_bookings
+          ref: ${{ inputs.sha }}
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Check Databricks authentication
+        run: |
+          databricks current-user me
+
+      - name: Validate Databricks Bundle
+        run: |
+          databricks bundle validate -t ${{ inputs.target }}
+
+      - name: Deploy Databricks Bundle
+        run: |
+          databricks bundle deploy -t ${{ inputs.target }}
+
+      - name: Smoke test - Run Databricks Job
+        run: |
+          databricks bundle run -t ${{ inputs.target }} wf01_bookings
+
       - name: Record what was deployed
-        run: databricks bundle summary -t ${{ inputs.target }} --output json > summary-${{ inputs.target }}.json
-      - uses: actions/upload-artifact@v4
+        run: |
+          databricks bundle summary \
+            -t ${{ inputs.target }} \
+            --output json > summary-${{ inputs.target }}.json
+
+      - name: Upload deployment evidence
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: evidence-${{ inputs.target }}
           path: summary-${{ inputs.target }}.json
+          if-no-files-found: warn
