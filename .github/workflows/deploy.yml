@@ -1,6 +1,11 @@
 name: deploy
 
 on:
+  push:
+    branches:
+      - feature/REQ-L1-013-wf01
+    paths:
+      - ".github/workflows/deploy.yml"
   workflow_dispatch:
     inputs:
       target:
