@@ -1,0 +1,125 @@
+#validate
+name: validate
+
+on:
+  push:
+    branches:
+      - feature/REQ-L1-013-wf01
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  static:
+    name: Static Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate PR Requirement ID
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          echo "Checking title: $TITLE"
+          echo "$TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || {
+            echo "ERROR: PR title must contain REQ ID"
+            exit 1
+          }
+
+      - name: Check required files
+        run: |
+          test -f databricks.yml
+          test -f policy/rules.py
+          test -f resources/wf01_bookings.job.yml
+
+      - name: Validate Python syntax
+        run: |
+          python -m py_compile policy/rules.py
+
+  bundle:
+    name: Databricks Bundle Validation
+    needs: static
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dev]
+
+    env:
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Check Databricks Credentials
+        run: |
+         if [ -z "$DATABRICKS_HOST" ]; then
+           echo "ERROR: DATABRICKS_HOST is missing"
+           exit 1
+         fi
+
+         if [ -z "$DATABRICKS_TOKEN" ]; then
+          echo "ERROR: DATABRICKS_TOKEN is missing"
+          exit 1
+         fi
+
+         echo "Credentials are available"
+
+      - name: Check Databricks Authentication
+        run: |
+          databricks current-user me
+
+      - name: Validate Databricks Bundle
+        run: |
+          databricks bundle validate \
+            -t ${{ matrix.target }} \
+            --output json > bundle-${{ matrix.target }}.json
+
+      - name: Upload Bundle Validation Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: bundle-${{ matrix.target }}.json
+          if-no-files-found: error
+
+  policy:
+    name: Policy Validation
+    needs: bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download Bundle Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          merge-multiple: true
+
+      - name: Run Policy Validation
+        run: |
+          python policy/rules.py bundle-*.json
