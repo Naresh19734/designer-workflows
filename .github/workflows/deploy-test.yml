@@ -1,0 +1,35 @@
+name: Deploy Test
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - feature/REQ-L1-013-wf01
+    paths:
+      - ".github/workflows/deploy-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy_test:
+    name: Test Deployment Workflow
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Display branch name
+        run: |
+          echo "Branch: $GITHUB_REF_NAME"
+
+      - name: Check Databricks project files
+        run: |
+          test -f databricks.yml
+          test -f resources/wf01_bookings.job.yml
+
+      - name: Deployment workflow test
+        run: |
+          echo "GitHub Actions deployment workflow is working"
