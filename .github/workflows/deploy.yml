@@ -14,8 +14,8 @@ on:
         type: choice
         options:
           - dev
+          - test
         default: dev
-
   workflow_call:
     inputs:
       target:
@@ -30,16 +30,14 @@ permissions:
 
 jobs:
   deploy:
-    name: Deploy to ${{ inputs.target }}
+    name: Deploy to ${{ inputs.target || 'dev' }}
     runs-on: ubuntu-latest
-
-    environment: ${{ inputs.target }}
-
+    environment: ${{ inputs.target || 'dev' }}
     env:
+      TARGET: ${{ inputs.target || 'dev' }}
       DATABRICKS_AUTH_TYPE: pat
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -55,27 +53,25 @@ jobs:
 
       - name: Validate Databricks Bundle
         run: |
-          databricks bundle validate -t "${{ inputs.target }}"
+          databricks bundle validate -t "$TARGET"
 
-      - name: Deploy Databricks Bundle
+      - name: Workflow steps
         run: |
-          databricks bundle deploy -t "${{ inputs.target }}"
+          databricks bundle deploy -t "$TARGET"
 
       - name: Smoke Test - Run Databricks Job
         run: |
-          databricks bundle run -t "${{ inputs.target }}" wf01_bookings
+          databricks bundle run -t "$TARGET" wf01_bookings
 
       - name: Record Deployment Summary
         if: success()
         run: |
-          databricks bundle summary \
-            -t "${{ inputs.target }}" \
-            --output json > "summary-${{ inputs.target }}.json"
+          databricks bundle summary -t "$TARGET" --output json > "summary-${TARGET}.json"
 
       - name: Upload Deployment Evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: evidence-${{ inputs.target }}
-          path: summary-${{ inputs.target }}.json
+          name: evidence-${{ inputs.target || 'dev' }}
+          path: summary-${{ inputs.target || 'dev' }}.json
           if-no-files-found: warn
