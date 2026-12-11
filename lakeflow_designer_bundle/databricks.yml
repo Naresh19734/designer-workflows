@@ -1,0 +1,27 @@
+bundle:
+  name: wf01_bookings_bundle
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Target Unity Catalog name
+    default: designer_dev
+  schema:
+    description: Target schema name
+    default: wf01_bookings
+
+targets:
+  dev:
+    mode: development
+    default: true
+    variables:
+      catalog: designer_dev
+      schema: wf01_bookings
+
+  test:
+    mode: production
+    variables:
+      catalog: designer_test
+      schema: wf01_bookings

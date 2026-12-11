@@ -1,0 +1,11 @@
+resources:
+  jobs:
+    wf01_bookings_job:
+      name: "[${bundle.target}] wf01_bookings_job"
+      tasks:
+        - task_key: run_wf01_bookings
+          notebook_task:
+            notebook_path: ../src/*.ipynb
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
