@@ -40,7 +40,7 @@ jobs:
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.sha || github.sha }}
 
@@ -70,7 +70,7 @@ jobs:
 
       - name: Upload Deployment Evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: evidence-${{ inputs.target || 'dev' }}
           path: summary-${{ inputs.target || 'dev' }}.json
