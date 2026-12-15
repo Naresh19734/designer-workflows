@@ -6,6 +6,8 @@ on:
     branches:
       - feature/REQ-L1-013-wf01
       - main
+    paths:
+      - 'src/wf01_booking/**'
 
   pull_request:
     branches:
