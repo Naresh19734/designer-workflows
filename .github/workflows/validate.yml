@@ -132,3 +132,4 @@ jobs:
     with:
       target: dev
       sha: ${{ github.sha }}
+    secrets: inherit
