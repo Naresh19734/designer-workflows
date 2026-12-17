@@ -52,6 +52,7 @@ jobs:
     name: Databricks Bundle Validation
     needs: static
     runs-on: ubuntu-latest
+    environment: dev
 
     strategy:
       fail-fast: false
