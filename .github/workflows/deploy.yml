@@ -20,7 +20,7 @@ on:
         options:
           - dev
           - test
-        default: dev
+        #default: dev
 
       sha:
         description: "Git commit SHA (optional)"
