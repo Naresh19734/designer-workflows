@@ -1,0 +1,51 @@
+name: promote
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Release tag to redeploy (rollback). Leave empty to release main."
+        required: false
+
+permissions:
+  contents: write         # create the release tag
+  id-token: write         # OIDC for the deploy jobs
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if [ -n "$REF" ]; then
+            SHA=$(git rev-list -n 1 "$REF")          # rollback: an existing release
+          else
+            SHA=$GITHUB_SHA
+            TAG="v$(date -u +%Y.%m.%d-%H%M)-${GITHUB_SHA::7}"
+            git tag "$TAG" "$SHA" && git push origin "$TAG"
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+  dev:
+    needs: release
+    uses: ./.github/workflows/deploy.yml
+    with: { target: dev, sha: "${{ needs.release.outputs.sha }}" }
+
+  test:
+    needs: [release, dev]
+    uses: ./.github/workflows/deploy.yml
+    with: { target: test, sha: "${{ needs.release.outputs.sha }}" }
+
+  # preprod and prod jobs follow the same pattern; Lab 1 stops at TEST
