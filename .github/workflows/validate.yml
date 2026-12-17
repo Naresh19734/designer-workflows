@@ -52,6 +52,7 @@ jobs:
     name: Databricks Bundle Validation
     needs: static
     runs-on: ubuntu-latest
+    environment: dev
 
     strategy:
       fail-fast: false
@@ -128,6 +129,11 @@ jobs:
   deploy:
     name: Call the Deploy Workflow
     needs: policy
+
+    if: >
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/feature/')
+      
     uses: ./.github/workflows/deploy.yml
     with:
       target: dev
