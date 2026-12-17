@@ -11,6 +11,11 @@ on:
   pull_request:
     branches:
       - main
+    types: 
+      - opened
+      - synchronize
+      - reopened
+      - edited
 
   workflow_dispatch:
 
@@ -128,6 +133,11 @@ jobs:
   deploy:
     name: Call the Deploy Workflow
     needs: policy
+
+    if: >
+      github.event_name == 'push'  &&
+      startsWith(github.ref, 'refs/heads/feature/')
+      
     uses: ./.github/workflows/deploy.yml
     with:
       target: dev
