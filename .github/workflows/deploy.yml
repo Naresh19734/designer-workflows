@@ -1,33 +1,6 @@
 name: deploy
 
 on:
-  # Automatic deployment after validate completes
-  workflow_run:
-    workflows:
-      - validate
-    types:
-      - completed
-    branches:
-      - feature/REQ-L1-013-wf01
-
-  # Manual deployment
-  workflow_dispatch:
-    inputs:
-      target:
-        description: "Select Databricks target"
-        required: true
-        type: choice
-        options:
-          - dev
-          - test
-        default: dev
-
-      sha:
-        description: "Git commit SHA (optional)"
-        required: false
-        type: string
-
-  # Reusable workflow called by validate.yml
   workflow_call:
     inputs:
       target:
@@ -44,33 +17,44 @@ permissions:
   contents: read
 
 jobs:
+
   deploy:
-    name: Deploy to ${{ inputs.target || 'dev' }}
+    name: Deploy to ${{ inputs.target }}
 
     if: >-
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      inputs.target == 'dev' ||
+      inputs.target == 'test'
 
     runs-on: ubuntu-latest
 
-    environment: ${{ inputs.target || 'dev' }}
+    environment: ${{ inputs.target }}
+
+    concurrency:
+      group: databricks-${{ inputs.target }}-deployment
+      cancel-in-progress: false
 
     env:
-      TARGET: ${{ inputs.target || 'dev' }}
+      TARGET: ${{ inputs.target }}
       DATABRICKS_AUTH_TYPE: pat
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
 
     steps:
+
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.sha || github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.sha }}
 
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
 
-      - name: Check Databricks authentication
+      - name: Check Databricks Credentials
+        run: |
+          test -n "$DATABRICKS_HOST"
+          test -n "$DATABRICKS_TOKEN"
+
+      - name: Check Databricks Authentication
         run: |
           databricks current-user me
 
@@ -97,6 +81,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: evidence-${{ inputs.target || 'dev' }}
-          path: summary-${{ inputs.target || 'dev' }}.json
+          name: evidence-${{ inputs.target }}
+          path: summary-${{ inputs.target }}.json
           if-no-files-found: warn
