@@ -7,6 +7,10 @@ on:
       - main
     paths:
       - 'src/wf01_booking/**'
+      - 'resources/**'
+      - 'policy/**'
+      - 'databricks.yml'
+      - '.github/workflows/**'
 
   pull_request:
     branches:
@@ -33,6 +37,7 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           echo "Checking title: $TITLE"
+
           echo "$TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || {
             echo "ERROR: PR title must contain REQ ID"
             exit 1
@@ -130,12 +135,14 @@ jobs:
     name: Call the Deploy Workflow
     needs: policy
 
-    if: >
+    if: >-
       github.event_name == 'push' &&
-      startsWith(github.ref, 'refs/heads/feature/')
-      
+      github.ref == 'refs/heads/feature/REQ-L1-013-wf01'
+
     uses: ./.github/workflows/deploy.yml
+
     with:
       target: dev
       sha: ${{ github.sha }}
+
     secrets: inherit
