@@ -1,0 +1,60 @@
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Previous successful TEST release tag"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+
+  select:
+    name: Select Rollback Version
+    runs-on: ubuntu-latest
+
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Validate release tag
+        id: version
+        env:
+          REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          if [[ ! "$REF" =~ ^test-success- ]]; then
+            echo "ERROR: Invalid TEST release tag"
+            exit 1
+          fi
+
+          git show-ref --verify --quiet "refs/tags/$REF" || {
+            echo "ERROR: Release tag not found"
+            exit 1
+          }
+
+          SHA=$(git rev-list -n 1 "refs/tags/$REF")
+
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Rollback commit: $SHA"
+
+  rollback:
+    name: Rollback TEST
+    needs: select
+
+    uses: ./.github/workflows/deploy.yml
+
+    with:
+      target: test
+      sha: ${{ needs.select.outputs.sha }}
+
+    secrets: inherit
