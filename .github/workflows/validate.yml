@@ -7,6 +7,10 @@ on:
       - main
     paths:
       - 'src/wf01_booking/**'
+      - 'resources/**'
+      - 'policy/**'
+      - 'databricks.yml'
+      - '.github/workflows/**'
 
   pull_request:
     branches:
@@ -18,6 +22,10 @@ permissions:
   contents: read
 
 jobs:
+
+  # -----------------------------------------
+  # 1. STATIC VALIDATION
+  # -----------------------------------------
 
   static:
     name: Static Validation
@@ -33,6 +41,7 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           echo "Checking title: $TITLE"
+
           echo "$TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || {
             echo "ERROR: PR title must contain REQ ID"
             exit 1
@@ -48,10 +57,49 @@ jobs:
         run: |
           python -m py_compile policy/rules.py
 
+  # -----------------------------------------
+  # 2. PR VALIDATION
+  # -----------------------------------------
+
+  pr_validation:
+    name: PR Validation
+    needs: static
+
+    if: github.event_name == 'pull_request'
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Validate required files
+        run: |
+          test -f databricks.yml
+          test -f policy/rules.py
+          test -f resources/wf01_bookings.job.yml
+
+      - name: Validate Python syntax
+        run: |
+          python -m py_compile policy/rules.py
+
+      - name: PR Validation Summary
+        run: |
+          echo "PR validation completed successfully"
+          echo "No Databricks deployment performed"
+
+  # -----------------------------------------
+  # 3. DEV BUNDLE VALIDATION
+  # -----------------------------------------
+
   bundle:
     name: Databricks Bundle Validation
     needs: static
+
+    if: github.event_name != 'pull_request'
+
     runs-on: ubuntu-latest
+    environment: dev
 
     strategy:
       fail-fast: false
@@ -101,9 +149,16 @@ jobs:
           path: bundle-${{ matrix.target }}.json
           if-no-files-found: error
 
+  # -----------------------------------------
+  # 4. POLICY VALIDATION
+  # -----------------------------------------
+
   policy:
     name: Policy Validation
     needs: bundle
+
+    if: github.event_name != 'pull_request'
+
     runs-on: ubuntu-latest
 
     steps:
@@ -125,11 +180,22 @@ jobs:
         run: |
           python policy/rules.py bundle-*.json
 
+  # -----------------------------------------
+  # 5. AUTOMATIC DEV DEPLOYMENT
+  # -----------------------------------------
+
   deploy:
     name: Call the Deploy Workflow
     needs: policy
+
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/feature/REQ-L1-013-wf01'
+
     uses: ./.github/workflows/deploy.yml
+
     with:
       target: dev
       sha: ${{ github.sha }}
+
     secrets: inherit

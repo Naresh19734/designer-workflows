@@ -1,51 +1,135 @@
 name: promote
+
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+
   workflow_dispatch:
     inputs:
       ref:
-        description: "Release tag to redeploy (rollback). Leave empty to release main."
+        description: "Existing release tag for rollback; empty for main"
         required: false
+        type: string
 
 permissions:
-  contents: write         # create the release tag
-  id-token: write         # OIDC for the deploy jobs
+  contents: write
 
 concurrency:
-  group: promote
+  group: databricks-test-release
   cancel-in-progress: false
 
 jobs:
+
   release:
+    name: Select Release Commit
     runs-on: ubuntu-latest
+
     outputs:
       sha: ${{ steps.pick.outputs.sha }}
+      rollback: ${{ steps.pick.outputs.rollback }}
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - id: pick
+
+      - name: Select release
+        id: pick
         env:
           REF: ${{ inputs.ref }}
+        shell: bash
         run: |
           if [ -n "$REF" ]; then
-            SHA=$(git rev-list -n 1 "$REF")          # rollback: an existing release
-          else
-            SHA=$GITHUB_SHA
-            TAG="v$(date -u +%Y.%m.%d-%H%M)-${GITHUB_SHA::7}"
-            git tag "$TAG" "$SHA" && git push origin "$TAG"
-          fi
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+            if ! git show-ref --verify --quiet "refs/tags/$REF"; then
+              echo "ERROR: Release tag does not exist"
+              exit 1
+            fi
 
-  dev:
-    needs: release
-    uses: ./.github/workflows/deploy.yml
-    with: { target: dev, sha: "${{ needs.release.outputs.sha }}" }
+            if [[ ! "$REF" =~ ^test-success- ]]; then
+              echo "ERROR: Only TEST release tags are allowed"
+              exit 1
+            fi
+
+            SHA=$(git rev-list -n 1 "refs/tags/$REF")
+
+            echo "rollback=true" >> "$GITHUB_OUTPUT"
+          else
+            SHA=$(git rev-parse origin/main)
+
+            echo "rollback=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Selected commit: $SHA"
 
   test:
-    needs: [release, dev]
-    uses: ./.github/workflows/deploy.yml
-    with: { target: test, sha: "${{ needs.release.outputs.sha }}" }
+    name: Promote to TEST
+    needs: release
 
-  # preprod and prod jobs follow the same pattern; Lab 1 stops at TEST
+    uses: ./.github/workflows/deploy.yml
+
+    with:
+      target: test
+      sha: ${{ needs.release.outputs.sha }}
+
+    secrets: inherit
+
+  rollout:
+    name: Record Successful TEST Rollout
+    needs:
+      - release
+      - test
+
+    if: >-
+      success() &&
+      needs.release.outputs.rollback == 'false'
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Create successful release tag
+        env:
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
+        shell: bash
+        run: |
+          TAG="test-success-$(date -u +%Y%m%d-%H%M%S)-${RELEASE_SHA:0:7}"
+
+          git tag "$TAG" "$RELEASE_SHA"
+          git push origin "$TAG"
+
+          echo "TEST rollout completed successfully"
+          echo "Release tag: $TAG"
+          echo "Commit: $RELEASE_SHA"
+
+  rollback_summary:
+    name: Record Rollback Result
+    needs:
+      - release
+      - test
+
+    if: >-
+      always() &&
+      needs.release.outputs.rollback == 'true'
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Record result
+        env:
+          RESULT: ${{ needs.test.result }}
+          SHA: ${{ needs.release.outputs.sha }}
+        run: |
+          echo "Rollback deployment result: $RESULT"
+          echo "Rollback commit: $SHA"
+
+          if [ "$RESULT" != "success" ]; then
+            exit 1
+          fi
