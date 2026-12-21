@@ -6,7 +6,7 @@ on:
       - feature/REQ-L1-013-wf01
       - main
     paths:
-      - 'src/wf01_booking/**'
+      - 'src/wf01_bookings/**'
       - 'resources/**'
       - 'policy/**'
       - 'databricks.yml'
