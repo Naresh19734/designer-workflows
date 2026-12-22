@@ -1,0 +1,115 @@
+name: Deploy Main Dev
+
+on:
+  push:
+    branches:
+      - "feature/**"
+    paths:
+      - "src/wf01_bookings/**"
+      - "resources/**"
+      - "policy/**"
+      - "databricks.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: databricks-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to DEV
+    runs-on: ubuntu-latest
+
+    environment: dev
+
+    env:
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      TARGET: dev
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Verify credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "$DATABRICKS_HOST" ]; then
+            echo "ERROR: DATABRICKS_HOST missing"
+            exit 1
+          fi
+
+          if [ -z "$DATABRICKS_TOKEN" ]; then
+            echo "ERROR: DATABRICKS_TOKEN missing"
+            exit 1
+          fi
+
+      - name: Verify Databricks authentication
+        run: |
+          databricks current-user me
+
+      - name: Check required files
+        run: |
+          set -euo pipefail
+
+          test -f databricks.yml
+          test -f resources/wf01_bookings.job.yml
+          test -f policy/rules.py
+          test -f src/wf01_bookings/wf01_bookings.designer.ipynb
+
+      - name: Validate DEV bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          databricks bundle validate \
+            --target "$TARGET" \
+            --output json > bundle-dev.json
+
+      - name: Run policy validation
+        run: |
+          python policy/rules.py bundle-dev.json
+
+      - name: Deploy DEV bundle
+        run: |
+          databricks bundle deploy \
+            --target "$TARGET"
+
+      - name: Run DEV smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          databricks bundle run \
+            --target "$TARGET" \
+            wf01_bookings \
+            2>&1 | tee databricks-dev-smoke-test.log
+
+      - name: Record deployment summary
+        if: success()
+        run: |
+          databricks bundle summary \
+            --target "$TARGET" \
+            --output json > summary-dev.json
+
+      - name: Upload DEV deployment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-deployment-${{ github.run_id }}
+          path: |
+            bundle-dev.json
+            summary-dev.json
+            databricks-dev-smoke-test.log
+          if-no-files-found: warn
+          retention-days: 30
