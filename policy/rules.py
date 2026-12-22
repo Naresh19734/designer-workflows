@@ -1,4 +1,9 @@
-"""Policy validations for Databricks Asset Bundles."""
+"""Policy validations for Databricks Asset Bundles.
+
+Project: designer-workflows
+Environments: DEV and TEST
+Databricks job: wf01_bookings
+"""
 
 import json
 import re
@@ -6,7 +11,22 @@ import sys
 from pathlib import Path
 
 
-# Required job tags
+# -----------------------------------------
+# PROJECT CONFIGURATION
+# -----------------------------------------
+
+ALLOWED_TARGETS = {
+    "personal",
+    "dev",
+    "test",
+}
+
+EXPECTED_CATALOGS = {
+    "personal": "designer_dev",
+    "dev": "designer_dev",
+    "test": "designer_test",
+}
+
 REQUIRED_TAGS = {
     "cmdb_app_id",
     "owner",
@@ -14,95 +34,179 @@ REQUIRED_TAGS = {
     "data_classification",
 }
 
-# Allowed Databricks deployment targets
-ALLOWED_TARGETS = {"personal", "dev", "test"}
+ALLOWED_CLASSIFICATIONS = {
+    "public",
+    "internal",
+    "confidential",
+    "restricted",
+}
 
+EXPECTED_SCHEMA = "wf01_bookings"
+
+
+# -----------------------------------------
+# POLICY VALIDATION
+# -----------------------------------------
 
 def check(bundle):
-    """Validate Databricks bundle configuration."""
+    """Validate a resolved Databricks Asset Bundle."""
 
     errors = []
 
-    # Get deployment target
-    target = bundle.get("bundle", {}).get("target", "")
+    if not isinstance(bundle, dict):
+        return ["Bundle must be a JSON object"]
+
+    bundle_config = bundle.get("bundle", {})
+
+    if not isinstance(bundle_config, dict):
+        return ["Invalid bundle configuration"]
+
+    target = bundle_config.get("target", "")
+
+    # -----------------------------------------
+    # TARGET VALIDATION
+    # -----------------------------------------
 
     if target not in ALLOWED_TARGETS:
-        errors.append(f"Invalid target: {target}")
+        errors.append(
+            f"Invalid deployment target: {target}"
+        )
         return errors
 
-    # Personal target uses DEV environment
-    expected_env = "dev" if target == "personal" else target
+    expected_env = (
+        "dev" if target == "personal" else target
+    )
 
-    # Get Databricks jobs
-    jobs = bundle.get("resources", {}).get("jobs", {})
+    expected_catalog = EXPECTED_CATALOGS[target]
 
-    if not jobs:
-        errors.append("No jobs found in bundle")
+    resources = bundle.get("resources", {})
+
+    if not isinstance(resources, dict):
+        return ["Invalid resources configuration"]
+
+    jobs = resources.get("jobs", {})
+
+    if not isinstance(jobs, dict) or not jobs:
+        errors.append(
+            "No Databricks jobs found in bundle"
+        )
         return errors
+
+    # -----------------------------------------
+    # VALIDATE EACH JOB
+    # -----------------------------------------
 
     for job_key, job in jobs.items():
 
-        # ----------------------------------------
-        # Rule 1: Validate job name
-        # ----------------------------------------
+        if not isinstance(job, dict):
+            errors.append(
+                f"{job_key}: Invalid job configuration"
+            )
+            continue
+
+        # -----------------------------------------
+        # R1: JOB NAMING CONVENTION
+        # -----------------------------------------
 
         job_name = job.get("name", "")
-
-        # Allow optional Databricks development prefix
-        # Example:
-        # [dev naresh_karhale] dev-wf01-bookings
-        # dev-wf01-bookings
 
         pattern = (
             rf"(?:\[dev [^\]\r\n]+\] )?"
             rf"{re.escape(expected_env)}-wf\d{{2}}-[a-z0-9-]+"
         )
 
-        if not re.fullmatch(pattern, job_name):
+        if not isinstance(job_name, str) or not re.fullmatch(
+            pattern, job_name
+        ):
             errors.append(
-                f"R1 {job_key}: Invalid job name '{job_name}'"
+                f"R1 {job_key}: Invalid job name "
+                f"'{job_name}'"
             )
 
-        # ----------------------------------------
-        # Rule 2: Validate required tags
-        # ----------------------------------------
+        # -----------------------------------------
+        # R2: REQUIRED JOB TAGS
+        # -----------------------------------------
 
         tags = job.get("tags", {})
+
+        if not isinstance(tags, dict):
+            errors.append(
+                f"R2 {job_key}: Tags must be a mapping"
+            )
+            tags = {}
 
         missing_tags = REQUIRED_TAGS - set(tags)
 
         if missing_tags:
             errors.append(
-                f"R2 {job_key}: Missing tags {sorted(missing_tags)}"
+                f"R2 {job_key}: Missing required tags "
+                f"{sorted(missing_tags)}"
             )
 
-        # ----------------------------------------
-        # Rule 3: Validate catalog parameter
-        # ----------------------------------------
+        for tag_name in REQUIRED_TAGS & set(tags):
+            value = tags[tag_name]
+
+            if not isinstance(value, str) or not value.strip():
+                errors.append(
+                    f"R2 {job_key}: Tag '{tag_name}' "
+                    "must not be empty"
+                )
+
+        # -----------------------------------------
+        # VALIDATE JOB PARAMETERS
+        # -----------------------------------------
 
         parameters = job.get("parameters", [])
 
-        catalog_found = False
+        if not isinstance(parameters, list):
+            errors.append(
+                f"{job_key}: Parameters must be a list"
+            )
+            parameters = []
+
+        parameter_map = {}
 
         for parameter in parameters:
 
-            if parameter.get("name") == "catalog":
+            if not isinstance(parameter, dict):
+                errors.append(
+                    f"{job_key}: Invalid parameter entry"
+                )
+                continue
 
-                catalog_found = True
+            name = parameter.get("name")
 
-                if parameter.get("default") != "workspace":
-                    errors.append(
-                        f"R3 {job_key}: Catalog must be workspace"
-                    )
+            if not isinstance(name, str) or not name:
+                errors.append(
+                    f"{job_key}: Parameter name is missing"
+                )
+                continue
 
-        if not catalog_found:
+            parameter_map.setdefault(name, []).append(
+                parameter.get("default")
+            )
+
+        # -----------------------------------------
+        # R3: CATALOG VALIDATION
+        # -----------------------------------------
+
+        catalogs = parameter_map.get("catalog", [])
+
+        if not catalogs:
             errors.append(
                 f"R3 {job_key}: Catalog parameter missing"
             )
 
-        # ----------------------------------------
-        # Rule 4: Validate environment tag
-        # ----------------------------------------
+        for catalog in catalogs:
+            if catalog != expected_catalog:
+                errors.append(
+                    f"R3 {job_key}: Catalog must be "
+                    f"'{expected_catalog}', got '{catalog}'"
+                )
+
+        # -----------------------------------------
+        # R4: ENVIRONMENT TAG VALIDATION
+        # -----------------------------------------
 
         if tags.get("env") != expected_env:
             errors.append(
@@ -110,13 +214,27 @@ def check(bundle):
                 f"'{expected_env}'"
             )
 
-        # ----------------------------------------
-        # Rule 5: Restrict user permissions in TEST
-        # ----------------------------------------
+        # -----------------------------------------
+        # R5: TEST PERMISSION RESTRICTIONS
+        # -----------------------------------------
 
         if target == "test":
 
-            for permission in job.get("permissions", []):
+            permissions = job.get("permissions", [])
+
+            if not isinstance(permissions, list):
+                errors.append(
+                    f"R5 {job_key}: Invalid permissions"
+                )
+                permissions = []
+
+            for permission in permissions:
+
+                if not isinstance(permission, dict):
+                    errors.append(
+                        f"R5 {job_key}: Invalid permission entry"
+                    )
+                    continue
 
                 if "user_name" in permission:
                     errors.append(
@@ -124,14 +242,128 @@ def check(bundle):
                         "permissions are not allowed in TEST"
                     )
 
+        # -----------------------------------------
+        # R6: DUPLICATE CATALOG PARAMETERS
+        # -----------------------------------------
+
+        if len(catalogs) > 1:
+            errors.append(
+                f"R6 {job_key}: Duplicate catalog parameters"
+            )
+
+        # -----------------------------------------
+        # R7: SCHEMA VALIDATION
+        # -----------------------------------------
+
+        schemas = parameter_map.get("schema", [])
+
+        if not schemas:
+            errors.append(
+                f"R7 {job_key}: Schema parameter missing"
+            )
+
+        elif len(schemas) > 1:
+            errors.append(
+                f"R7 {job_key}: Duplicate schema parameters"
+            )
+
+        elif schemas[0] != EXPECTED_SCHEMA:
+            errors.append(
+                f"R7 {job_key}: Schema must be "
+                f"'{EXPECTED_SCHEMA}'"
+            )
+
+        # -----------------------------------------
+        # R8: JOB TASK VALIDATION
+        # -----------------------------------------
+
+        tasks = job.get("tasks", [])
+
+        if not isinstance(tasks, list) or not tasks:
+            errors.append(
+                f"R8 {job_key}: At least one task is required"
+            )
+            tasks = []
+
+        task_keys = []
+
+        for task in tasks:
+
+            if not isinstance(task, dict):
+                errors.append(
+                    f"R8 {job_key}: Invalid task configuration"
+                )
+                continue
+
+            task_key = task.get("task_key")
+
+            if not isinstance(task_key, str) or not task_key:
+                errors.append(
+                    f"R8 {job_key}: Task key is missing"
+                )
+            else:
+                task_keys.append(task_key)
+
+            # Existing Lakeflow Designer job uses a notebook task.
+            if job_key == "wf01_bookings":
+
+                notebook_task = task.get("notebook_task")
+
+                if not isinstance(notebook_task, dict):
+                    errors.append(
+                        f"R8 {job_key}: Notebook task required"
+                    )
+                    continue
+
+                notebook_path = notebook_task.get(
+                    "notebook_path", ""
+                )
+
+                if (
+                    not isinstance(notebook_path, str)
+                    or not notebook_path.strip()
+                ):
+                    errors.append(
+                        f"R8 {job_key}: Notebook path missing"
+                    )
+
+        # -----------------------------------------
+        # R9: DUPLICATE TASK KEYS
+        # -----------------------------------------
+
+        if len(task_keys) != len(set(task_keys)):
+            errors.append(
+                f"R9 {job_key}: Duplicate task keys found"
+            )
+
+        # -----------------------------------------
+        # R10: DATA CLASSIFICATION
+        # -----------------------------------------
+
+        classification = tags.get(
+            "data_classification"
+        )
+
+        if classification not in ALLOWED_CLASSIFICATIONS:
+            errors.append(
+                f"R10 {job_key}: Invalid data classification "
+                f"'{classification}'"
+            )
+
     return errors
 
 
+# -----------------------------------------
+# COMMAND-LINE EXECUTION
+# -----------------------------------------
+
 def main():
-    """Execute policy validation."""
+    """Run policy validation against bundle JSON files."""
 
     if len(sys.argv) < 2:
-        print("ERROR: Provide at least one bundle JSON file")
+        print(
+            "ERROR: Provide at least one bundle JSON file"
+        )
         return 1
 
     failed = False
@@ -141,7 +373,9 @@ def main():
         path = Path(filename)
 
         if not path.is_file():
-            print(f"::error::File not found: {filename}")
+            print(
+                f"::error::File not found: {filename}"
+            )
             failed = True
             continue
 
@@ -157,14 +391,21 @@ def main():
                 failed = True
 
                 for error in errors:
-                    print(f"::error file={filename}::{error}")
+                    print(
+                        f"::error file={filename}::{error}"
+                    )
 
             else:
-                print(f"PASS: {filename}")
+                print(
+                    f"PASS: Policy validation successful "
+                    f"for {filename}"
+                )
 
         except (OSError, json.JSONDecodeError) as error:
 
-            print(f"::error file={filename}::{error}")
+            print(
+                f"::error file={filename}::{error}"
+            )
             failed = True
 
     return 1 if failed else 0
