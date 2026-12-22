@@ -9,6 +9,7 @@ on:
       - synchronize
       - reopened
       - ready_for_review
+      - edited
 
 permissions:
   contents: read
@@ -46,29 +47,35 @@ jobs:
       # -----------------------------------------
 
       - name: Validate PR Requirement ID
+        shell: bash
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
+          set -euo pipefail
+
           echo "Validating PR title"
 
           echo "$PR_TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || {
             echo "ERROR: PR title must contain a valid REQ ID"
+            echo "Example: REQ-L1-013: Update Databricks CI/CD"
             exit 1
           }
 
           echo "PR Requirement ID validation passed"
 
       # -----------------------------------------
-      # 4. CHECK REQUIRED FILES
+      # 4. CHECK REQUIRED PROJECT FILES
       # -----------------------------------------
 
       - name: Check required project files
+        shell: bash
         run: |
           set -euo pipefail
 
           test -f databricks.yml
           test -f resources/wf01_bookings.job.yml
           test -f policy/rules.py
+          test -f policy/test_rules.py
           test -f src/wf01_bookings/wf01_bookings.designer.ipynb
 
           echo "All required project files exist"
@@ -78,12 +85,12 @@ jobs:
       # -----------------------------------------
 
       - name: Validate Python syntax
+        shell: bash
         run: |
-          python -m py_compile policy/rules.py
+          set -euo pipefail
 
-          if [ -f policy/test_rules.py ]; then
-            python -m py_compile policy/test_rules.py
-          fi
+          python -m py_compile policy/rules.py
+          python -m py_compile policy/test_rules.py
 
           echo "Python syntax validation passed"
 
@@ -96,11 +103,14 @@ jobs:
           python -m pip install PyYAML
 
       # -----------------------------------------
-      # 7. VALIDATE YAML SYNTAX
+      # 7. VALIDATE DATABRICKS YAML SYNTAX
       # -----------------------------------------
 
       - name: Validate Databricks YAML syntax
+        shell: bash
         run: |
+          set -euo pipefail
+
           python - <<'PY'
           import yaml
 
@@ -109,37 +119,47 @@ jobs:
               "resources/wf01_bookings.job.yml",
           ]
 
-          for file in files:
-              with open(file, encoding="utf-8") as f:
-                  yaml.safe_load(f)
+          for filename in files:
+              with open(filename, encoding="utf-8") as file:
+                  yaml.safe_load(file)
 
-              print(f"PASS: {file}")
+              print(f"PASS: {filename}")
+
+          print("Databricks YAML syntax validation passed")
           PY
 
       # -----------------------------------------
-      # 8. RUN POLICY UNIT TESTS
+      # 8. RUN AUTOMATED POLICY UNIT TESTS
       # -----------------------------------------
 
       - name: Run policy unit tests
+        shell: bash
         run: |
+          set -euo pipefail
+
           mkdir -p test-results
 
-          if [ -f policy/test_rules.py ]; then
-            python -m unittest discover \
-              -s policy \
-              -p "test_rules.py" \
-              -v 2>&1 | tee test-results/policy-tests.log
-          else
+          if [ ! -f policy/test_rules.py ]; then
             echo "ERROR: policy/test_rules.py is missing"
             exit 1
           fi
 
+          python -m unittest discover \
+            -s policy \
+            -p "test_rules.py" \
+            -v 2>&1 | tee test-results/policy-tests.log
+
+          echo "Policy unit tests passed"
+
       # -----------------------------------------
-      # 9. VALIDATE NOTEBOOK ARTIFACT
+      # 9. VALIDATE LAKEFLOW DESIGNER NOTEBOOK
       # -----------------------------------------
 
       - name: Validate Lakeflow Designer notebook
+        shell: bash
         run: |
+          set -euo pipefail
+
           python - <<'PY'
           from pathlib import Path
 
@@ -148,17 +168,21 @@ jobs:
           )
 
           if not notebook.exists():
-              raise SystemExit("ERROR: Designer notebook missing")
+              raise SystemExit(
+                  "ERROR: Lakeflow Designer notebook missing"
+              )
 
           if notebook.stat().st_size == 0:
-              raise SystemExit("ERROR: Designer notebook is empty")
+              raise SystemExit(
+                  "ERROR: Lakeflow Designer notebook is empty"
+              )
 
           print("PASS: Lakeflow Designer notebook exists")
           print("PASS: Notebook is not empty")
           PY
 
       # -----------------------------------------
-      # 10. UPLOAD TEST RESULTS
+      # 10. UPLOAD VALIDATION RESULTS
       # -----------------------------------------
 
       - name: Upload PR validation results
@@ -175,12 +199,17 @@ jobs:
       # -----------------------------------------
 
       - name: PR validation summary
+        shell: bash
         run: |
-          echo "PR validation completed successfully"
-          echo "Requirement ID: PASSED"
-          echo "Required files: PASSED"
-          echo "Python syntax: PASSED"
-          echo "YAML syntax: PASSED"
-          echo "Policy tests: PASSED"
-          echo "Notebook artifact: PASSED"
-          echo "No Databricks deployment performed"
+          echo "### PR Validation Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Validation | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Requirement ID | PASSED |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Required files | PASSED |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Python syntax | PASSED |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| YAML syntax | PASSED |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Policy unit tests | PASSED |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Notebook artifact | PASSED |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "No Databricks deployment performed." >> "$GITHUB_STEP_SUMMARY"
