@@ -1,0 +1,154 @@
+name: Deploy Main Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      dev_run_id:
+        description: "Successful DEV workflow run ID"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: databricks-test
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Verify DEV deployment
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    outputs:
+      promoted_sha: ${{ steps.verify.outputs.promoted_sha }}
+
+    steps:
+      - name: Verify successful DEV run
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEV_RUN_ID: ${{ inputs.dev_run_id }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$DEV_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "ERROR: Invalid DEV workflow run ID"
+            exit 1
+          fi
+
+          RUN_JSON=$(gh api \
+            "repos/$GH_REPO/actions/runs/$DEV_RUN_ID")
+
+          RUN_NAME=$(echo "$RUN_JSON" | jq -r '.name')
+          RUN_EVENT=$(echo "$RUN_JSON" | jq -r '.event')
+          RUN_STATUS=$(echo "$RUN_JSON" | jq -r '.status')
+          RUN_RESULT=$(echo "$RUN_JSON" | jq -r '.conclusion')
+          RUN_BRANCH=$(echo "$RUN_JSON" | jq -r '.head_branch')
+          RUN_SHA=$(echo "$RUN_JSON" | jq -r '.head_sha')
+
+          if [ "$RUN_NAME" != "Deploy Main Dev" ]; then
+            echo "ERROR: Run is not Deploy Main Dev"
+            exit 1
+          fi
+
+          if [ "$RUN_EVENT" != "push" ]; then
+            echo "ERROR: DEV run must originate from a push"
+            exit 1
+          fi
+
+          if [[ "$RUN_BRANCH" != feature/* ]]; then
+            echo "ERROR: DEV run must originate from a feature branch"
+            exit 1
+          fi
+
+          if [ "$RUN_STATUS" != "completed" ] || \
+             [ "$RUN_RESULT" != "success" ]; then
+            echo "ERROR: DEV deployment was not successful"
+            exit 1
+          fi
+
+          if [[ ! "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Invalid deployment SHA"
+            exit 1
+          fi
+
+          echo "promoted_sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Promote to TEST
+    needs: resolve
+    runs-on: ubuntu-latest
+
+    environment: test
+
+    env:
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      TARGET: test
+
+    steps:
+      - name: Checkout approved revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.promoted_sha }}
+          persist-credentials: false
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Verify Databricks authentication
+        run: |
+          databricks current-user me
+
+      - name: Validate TEST bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          databricks bundle validate \
+            --target "$TARGET" \
+            --output json > bundle-test.json
+
+      - name: Run TEST policy validation
+        run: |
+          python policy/rules.py bundle-test.json
+
+      - name: Deploy TEST bundle
+        run: |
+          databricks bundle deploy \
+            --target "$TARGET"
+
+      - name: Run TEST smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          databricks bundle run \
+            --target "$TARGET" \
+            wf01_bookings \
+            2>&1 | tee databricks-test-smoke-test.log
+
+      - name: Record TEST deployment
+        if: success()
+        run: |
+          databricks bundle summary \
+            --target "$TARGET" \
+            --output json > summary-test.json
+
+      - name: Upload TEST evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-deployment-${{ github.run_id }}
+          path: |
+            bundle-test.json
+            summary-test.json
+            databricks-test-smoke-test.log
+          if-no-files-found: warn
+          retention-days: 30
