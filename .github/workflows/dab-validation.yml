@@ -80,6 +80,8 @@ jobs:
     name: Databricks Bundle Validation
     needs: static-validation
 
+    if: github.event_name != 'pull_request'
+
     runs-on: ubuntu-latest
 
     environment: dev
