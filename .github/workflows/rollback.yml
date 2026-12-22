@@ -1,60 +1,107 @@
-name: rollback
+name: Rollback Databricks Bundle
 
 on:
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Previous successful TEST release tag"
+      release_tag:
+        description: "Existing release tag (release-YYYYMMDD-<sha>)"
         required: true
         type: string
+
+      target:
+        description: "Select rollback environment"
+        required: true
+        type: choice
+        options:
+          - dev
+          - test
 
 permissions:
   contents: read
 
-jobs:
+concurrency:
+  group: databricks-${{ inputs.target }}
+  cancel-in-progress: false
 
-  select:
-    name: Select Rollback Version
+jobs:
+  rollback:
+    name: Rollback to ${{ inputs.target }}
     runs-on: ubuntu-latest
 
-    outputs:
-      sha: ${{ steps.version.outputs.sha }}
+    environment:
+      name: ${{ inputs.target }}
+
+    env:
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      TARGET: ${{ inputs.target }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
+      # -----------------------------------------
+      # 1. VALIDATE RELEASE TAG
+      # -----------------------------------------
 
-      - name: Validate release tag
-        id: version
-        env:
-          REF: ${{ inputs.ref }}
+      - name: Validate release tag format
         shell: bash
         run: |
-          if [[ ! "$REF" =~ ^test-success- ]]; then
-            echo "ERROR: Invalid TEST release tag"
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_TAG" =~ ^release-[0-9]{8}-[0-9a-f]{12}$ ]]; then
+            echo "ERROR: Invalid release tag format"
             exit 1
           fi
 
-          git show-ref --verify --quiet "refs/tags/$REF" || {
-            echo "ERROR: Release tag not found"
-            exit 1
-          }
+          echo "Release tag format validated"
 
-          SHA=$(git rev-list -n 1 "refs/tags/$REF")
+      # -----------------------------------------
+      # 2. CHECKOUT RELEASE
+      # -----------------------------------------
 
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "Rollback commit: $SHA"
+      - name: Checkout selected release
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.release_tag }}
+          fetch-depth: 0
+          persist-credentials: false
 
-  rollback:
-    name: Rollback TEST
-    needs: select
+      # -----------------------------------------
+      # 3. INSTALL DATABRICKS CLI
+      # -----------------------------------------
 
-    uses: ./.github/workflows/deploy.yml
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
 
-    with:
-      target: test
-      sha: ${{ needs.select.outputs.sha }}
+      # -----------------------------------------
+      # 4. VERIFY AUTHENTICATION
+      # -----------------------------------------
 
-    secrets: inherit
+      - name: Verify Databricks authentication
+        run: |
+          databricks current-user me
+
+      # -----------------------------------------
+      # 5. VALIDATE BUNDLE
+      # -----------------------------------------
+
+      - name: Validate rollback bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          databricks bundle validate \
+            --target "$TARGET" \
+            --output json > rollback-bundle.json
+
+          echo "Rollback bundle validation passed"
+
+      # -----------------------------------------
+      # 6. VALIDATE POLICIES
+      # -----------------------------------------
+
+      - name: Run rollback policy validation
+        run: |
+          python policy/rules.py rollback-bundle.json
+
+      # -
