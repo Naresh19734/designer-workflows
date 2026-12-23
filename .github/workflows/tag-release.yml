@@ -1,0 +1,72 @@
+name: Tag TEST Release
+
+on:
+  workflow_call:
+    inputs:
+      release_sha:
+        description: "Commit successfully deployed and tested in TEST"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: databricks-release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Create TEST Release Tag
+    runs-on: ubuntu-latest
+
+    steps:
+
+      # -----------------------------------------
+      # 1. VALIDATE RELEASE SHA
+      # -----------------------------------------
+
+      - name: Validate promoted revision
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Release SHA must be a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+
+          echo "Release SHA validation passed"
+
+      # -----------------------------------------
+      # 2. CHECKOUT APPROVED REVISION
+      # -----------------------------------------
+
+      - name: Checkout TEST deployment revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      # -----------------------------------------
+      # 3. VERIFY COMMIT
+      # -----------------------------------------
+
+      - name: Verify checked-out commit
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+
+          ACTUAL_SHA=$(git rev-parse HEAD)
+
+          if [ "$ACTUAL_SHA" != "$RELEASE_SHA" ]; then
+            echo "ERROR: Checked-out commit does not match release SHA"
+            exit 1
+          fi
+
+          echo

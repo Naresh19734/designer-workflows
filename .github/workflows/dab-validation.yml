@@ -1,0 +1,201 @@
+name: DAB Validation
+
+on:
+  push:
+    branches:
+      - "feature/**"
+    paths:
+      - "src/**"
+      - "resources/**"
+      - "policy/**"
+      - "databricks.yml"
+      - ".github/workflows/dab-validation.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dab-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # -----------------------------------------
+  # 1. STATIC VALIDATION
+  # -----------------------------------------
+
+  static-validation:
+    name: Static Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Check required project files
+        run: |
+          set -euo pipefail
+
+          test -f databricks.yml
+          test -f resources/wf01_bookings.job.yml
+          test -f policy/rules.py
+          test -f src/wf01_bookings/wf01_bookings.designer.ipynb
+
+          echo "All required project files exist"
+
+      - name: Validate Python syntax
+        run: |
+          python -m py_compile policy/rules.py
+
+          echo "Python syntax validation passed"
+
+      - name: Validate PR Requirement ID
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          echo "$PR_TITLE" | grep -Eq 'REQ-[A-Z0-9]+-[0-9]{3}' || {
+            echo "ERROR: PR title must contain a valid REQ ID"
+            exit 1
+          }
+
+          echo "PR Requirement ID validation passed"
+
+  # -----------------------------------------
+  # 2. DATABRICKS BUNDLE VALIDATION
+  # -----------------------------------------
+
+  dab-validation:
+    name: Databricks Bundle Validation
+    needs: static-validation
+
+    if: github.event_name != 'pull_request'
+
+    runs-on: ubuntu-latest
+
+    environment: dev
+
+    env:
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Verify Databricks credentials
+        run: |
+          set -euo pipefail
+
+          if [ -z "$DATABRICKS_HOST" ]; then
+            echo "ERROR: DATABRICKS_HOST is missing"
+            exit 1
+          fi
+
+          if [ -z "$DATABRICKS_TOKEN" ]; then
+            echo "ERROR: DATABRICKS_TOKEN is missing"
+            exit 1
+          fi
+
+          echo "Databricks credentials are configured"
+
+      - name: Verify Databricks authentication
+        run: |
+          databricks current-user me
+
+      - name: Create validation results directory
+        run: |
+          mkdir -p test-results
+
+      - name: Validate DEV bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          databricks bundle validate \
+            -t dev \
+            --output json \
+            > test-results/bundle-dev.json
+
+          echo "DEV bundle validation passed"
+
+      - name: Validate TEST bundle
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          databricks bundle validate \
+            -t test \
+            --output json \
+            > test-results/bundle-test.json
+
+          echo "TEST bundle validation passed"
+
+      - name: Upload bundle validation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dab-validation-${{ github.run_id }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # -----------------------------------------
+  # 3. POLICY VALIDATION
+  # -----------------------------------------
+
+  policy-validation:
+    name: Policy Validation
+    needs: dab-validation
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Download bundle validation results
+        uses: actions/download-artifact@v4
+        with:
+          name: dab-validation-${{ github.run_id }}
+          path: test-results/
+
+      - name: Run DEV policy validation
+        run: |
+          python policy/rules.py \
+            test-results/bundle-dev.json
+
+      - name: Run TEST policy validation
+        if: github.event_name != 'push'
+        run: |
+          python policy/rules.py \
+            test-results/bundle-test.json
+
+      - name: Validation summary
+        run: |
+          echo "DAB validation completed successfully"
+          echo "Static validation: PASSED"
+          echo "Bundle validation: PASSED"
+          echo "Policy validation: PASSED"
+          echo "No Databricks deployment performed"
