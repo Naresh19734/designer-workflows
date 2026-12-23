@@ -84,7 +84,8 @@ jobs:
     needs: resolve
     runs-on: ubuntu-latest
 
-    environment: test
+    environment:
+      name: test
 
     env:
       DATABRICKS_AUTH_TYPE: pat
