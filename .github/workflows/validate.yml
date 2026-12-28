@@ -51,11 +51,13 @@ jobs:
         run: |
           test -f databricks.yml
           test -f policy/rules.py
+          test -f policy/test_rules.py
           test -f resources/wf01_bookings.job.yml
 
       - name: Validate Python syntax
         run: |
           python -m py_compile policy/rules.py
+          python -m py_compile policy/test_rules.py
 
   # -----------------------------------------
   # 2. PR VALIDATION
@@ -77,15 +79,27 @@ jobs:
         run: |
           test -f databricks.yml
           test -f policy/rules.py
+          test -f policy/test_rules.py
           test -f resources/wf01_bookings.job.yml
 
       - name: Validate Python syntax
         run: |
           python -m py_compile policy/rules.py
+          python -m py_compile policy/test_rules.py
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Policy Unit Tests
+        run: |
+          python -m unittest discover -s policy -p "test_rules.py" -v
 
       - name: PR Validation Summary
         run: |
           echo "PR validation completed successfully"
+          echo "Policy unit tests passed"
           echo "No Databricks deployment performed"
 
   # -----------------------------------------
@@ -169,6 +183,11 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
+
+      # NEW: Run policy unit tests
+      - name: Policy Unit Tests
+        run: |
+          python -m unittest discover -s policy -p "test_rules.py" -v
 
       - name: Download Bundle Artifacts
         uses: actions/download-artifact@v7
