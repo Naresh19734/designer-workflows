@@ -32,7 +32,7 @@ targets:
 
     variables:
       env: dev
-      catalog: workspace
+      catalog: designer_dev
 
   test:
     mode: production
@@ -42,4 +42,4 @@ targets:
 
     variables:
       env: test
-      catalog: workspace
+      catalog: designer_test
