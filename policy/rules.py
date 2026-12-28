@@ -19,9 +19,9 @@ ALLOWED_TARGETS = {"personal", "dev", "test"}
 
 # Allowed catalog for each deployment target
 EXPECTED_CATALOGS = {
-    "personal": "dev_catalog",
-    "dev": "dev_catalog",
-    "test": "test_catalog",
+    "personal": "designer_dev",
+    "dev": "designer_dev",
+    "test": "designer_test",
 }
 
 
