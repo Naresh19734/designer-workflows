@@ -17,6 +17,13 @@ REQUIRED_TAGS = {
 # Allowed Databricks deployment targets
 ALLOWED_TARGETS = {"personal", "dev", "test"}
 
+# Allowed catalog for each deployment target
+EXPECTED_CATALOGS = {
+    "personal": "dev_catalog",
+    "dev": "dev_catalog",
+    "test": "test_catalog",
+}
+
 
 def check(bundle):
     """Validate Databricks bundle configuration."""
@@ -32,6 +39,9 @@ def check(bundle):
 
     # Personal target uses DEV environment
     expected_env = "dev" if target == "personal" else target
+
+    # Get expected catalog for target
+    expected_catalog = EXPECTED_CATALOGS[target]
 
     # Get Databricks jobs
     jobs = bundle.get("resources", {}).get("jobs", {})
@@ -89,10 +99,13 @@ def check(bundle):
             if parameter.get("name") == "catalog":
 
                 catalog_found = True
+                actual_catalog = parameter.get("default")
 
-                if parameter.get("default") != "workspace":
+                if actual_catalog != expected_catalog:
                     errors.append(
-                        f"R3 {job_key}: Catalog must be workspace"
+                        f"R3 {job_key}: Catalog must be "
+                        f"'{expected_catalog}' for target "
+                        f"'{target}', found '{actual_catalog}'"
                     )
 
         if not catalog_found:
